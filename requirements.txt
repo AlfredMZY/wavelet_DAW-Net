@@ -1,0 +1,82 @@
+# TinyObj / DAW-UNet 依赖
+#
+# 只列代码里真正 import 的第三方库（逐个文件确认，没有多余依赖）：
+#   In_dataset.py    numpy  opencv-python  torch
+#   In_model_daw.py  torch
+#   In_loss.py       torch
+#   In_train_daw.py  torch  numpy  tqdm
+#   In_test_daw.py   torch  numpy  opencv-python
+#   In_utils.py      numpy  opencv-python  torch
+#   In_bench.py      torch
+#   In_probe.py      torch  numpy  opencv-python  matplotlib
+#   In_vis_arch.py   matplotlib（画架构图）
+#   In_vis_arch_hf.py / In_vis_wch.py    matplotlib
+#   In_vis_prior.py  torch  numpy  opencv-python  matplotlib
+#   In_vis_compare.py / In_vis_ms.py     torch  numpy  opencv-python（Pillow 可选）
+#
+# 几个刻意的取舍：
+#   * 没有 scikit-learn：指标是 Pd / Fa / IoU / nIoU / Fa@Pd0.9，全部用 numpy + opencv
+#     的连通域自己算（口径见 In_utils.SegEvaluator）。正像素只有 0.03%，像素级 AUC
+#     恒 >0.99，没有区分度，所以不算 AUC。
+#   * 没有 torchvision：没有任何文件 import 它，增广是手写的翻转/裁剪。
+#   * opencv 必须是 opencv-python（不是 headless）：In_utils 依赖
+#     cv2.connectedComponentsWithStats 算 Pd / nIoU。
+
+numpy>=1.21,<3
+opencv-python>=4.6
+torch>=2.0
+tqdm>=4.62
+
+# 画图：In_vis_arch / In_vis_arch_hf / In_vis_wch / In_vis_prior / In_probe 都需要它。
+matplotlib>=3.7
+
+# Pillow 只在 In_vis_compare.py / In_vis_ms.py 里用到，用来写中文标题（cv2.putText 不支持中文）。
+# 不装也能跑：会退回 ASCII 标签（Image / Prob / Pred / GT）。
+pillow>=9.0
+
+# ---------------------------------------------------------------------------
+# 安装
+#
+# 【Apple Silicon（M5 Pro 等 arm64）】不要加 CUDA index-url，直接装 PyPI 的 arm64 轮子：
+#   cd /Users/alfredma/Desktop/TinyObj
+#   python3 -m venv .venv
+#   source .venv/bin/activate
+#   pip install -U pip
+#   pip install -r requirements.txt
+#   python -c "import torch; print(torch.__version__, torch.backends.mps.is_available())"
+#   # 本机实测：2.15.0 True
+#   解释器必须是原生 arm64，先确认：
+#   python3 -c "import platform; print(platform.machine())"   # 应为 arm64
+#   如果是 x86_64（Rosetta 下的 Intel Python），训练会慢一倍以上。
+#
+# 【NVIDIA（4090 / CUDA 12.x）】先装 CUDA 版 torch，再装其余：
+#   pip install torch --index-url https://download.pytorch.org/whl/cu124
+#   pip install -r requirements.txt
+#
+# ---------------------------------------------------------------------------
+# 本机实测（Apple M5 Pro / 64 GB / torch 2.15.0 / MPS）
+#
+#   python In_bench.py --only model --width aligned --batch 4
+#     单步（前向+反向+AdamW，batch=4）            纯前向
+#       512×512   1196 ms   3.35 img/s            389 ms
+#       384×384    689 ms   5.81 img/s            197 ms
+#       256×256    316 ms  12.68 img/s             95 ms
+#   lite（2.48 M）512×512 单步 834 ms（4.79 img/s），纯前向 260 ms。
+#
+#   折算 IRSTD-1k（train 800 张 / batch 4 = 200 步）：
+#       512 原生 aligned  ≈ 240 s/epoch → 200 epochs 约 13 小时
+#       512 原生 lite     ≈ 167 s/epoch → 200 epochs 约 9 小时
+#   显存不是瓶颈：batch=4@512 aligned 只分配 85 MB，MPS 建议上限约 53 GB。慢在调度不在容量。
+#
+# ---------------------------------------------------------------------------
+# 已知的平台坑
+#
+#   1) MPS 上 amp 几乎没收益（省不了统一内存带宽），In_train_daw.py 默认 --amp 关。
+#      真要开用 autocast fp16，不加 GradScaler（MPS 上 GradScaler 支持不完整）。
+#   2) DataLoader 的 pin_memory 只在 CUDA 开，代码里已按 device.type 判断。
+#   3) 个别算子在 MPS 上缺失时兜底（会静默回落 CPU，变慢）：
+#        PYTORCH_ENABLE_MPS_FALLBACK=1 python In_train_daw.py --device mps ...
+#   4) depthwise 与串行小算子在 MPS 上不总是快。In_bench.py 就是为此存在的：
+#      WTConv(ℓ=2,k=3,C=128) 在 1/8 上比同通道 depthwise 7×7 慢 4.6 倍（前向）、
+#      2.4 倍（反向），尽管 FLOPs 只有约 1/10 —— 这就是当时把 WTConv 从网络里删掉的理由。
+#      现在它的代码还在（`WTConv2d`），但网络里已经不用。

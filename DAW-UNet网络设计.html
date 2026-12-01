@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DAW-UNet 网络设计说明</title>
+<style>
+  :root{
+    --ink:#1a1d23; --sub:#5b6472; --line:#e3e7ee;
+    --blue:#1d4ed8; --blue-l:#eef2ff; --blue-b:#c7d2fe;
+    --violet:#6d28d9; --violet-l:#f5f3ff; --violet-b:#ddd6fe;
+    --amber:#b45309; --amber-l:#fffbeb; --amber-b:#fde68a;
+    --teal:#0f766e; --teal-l:#f0fdfa; --teal-b:#99f6e4;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#eceef2;color:var(--ink);
+       font:15px/1.78 "PingFang SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;
+       -webkit-font-smoothing:antialiased}
+  .page{max-width:960px;margin:0 auto;background:#fff;padding:54px 62px 70px;
+        box-shadow:0 1px 24px rgba(20,30,50,.09)}
+  header{border-bottom:2px solid var(--ink);padding-bottom:16px;margin-bottom:26px}
+  h1{font-size:27px;line-height:1.3;margin:0 0 8px;letter-spacing:.6px}
+  .meta{font-size:12.5px;color:var(--sub);letter-spacing:.3px}
+  .abstract{margin:18px 0 0;font-size:13.8px;color:#31384a;background:#f8fafb;
+            border:1px solid var(--line);border-radius:8px;padding:16px 18px}
+  .abstract b{color:var(--ink)}
+  h2{font-size:18.5px;margin:46px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h2 .num{color:#a4adbb;font-weight:400;font-size:14px;margin-right:9px;
+          font-variant-numeric:tabular-nums}
+  h3{font-size:15px;margin:26px 0 6px;color:#0f1626}
+  p{margin:10px 0;text-align:justify}
+  ul,ol{margin:10px 0;padding-left:22px}
+  li{margin:5px 0}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:12.8px;line-height:1.6}
+  th,td{border:1px solid var(--line);padding:7px 10px;vertical-align:middle}
+  th{background:#f6f8fb;font-weight:600;color:#2d3546;text-align:left}
+  td.c,th.c{text-align:center}
+  tbody tr:nth-child(even) td{background:#fcfdfe}
+  .fig{margin:18px 0 4px;border:1px solid var(--line);border-radius:9px;
+       padding:16px 16px 10px;background:#fdfdfe}
+  .fig svg{display:block;width:100%;height:auto}
+  .cap{font-size:12.3px;color:var(--sub);margin-top:8px;text-align:center;line-height:1.65}
+  .callout{border-left:3px solid var(--blue);background:#f5f8ff;padding:11px 15px;
+           margin:16px 0;font-size:13.3px;border-radius:0 6px 6px 0}
+  .callout.warn{border-left-color:var(--amber);background:#fffaf2}
+  .callout.ok{border-left-color:var(--teal);background:#f2fdfa}
+  .callout b{display:block;margin-bottom:3px;font-size:12.6px;letter-spacing:.4px}
+  .fx{font-family:Cambria,"Times New Roman",serif;font-style:italic;font-size:14px;
+      color:#26304a;white-space:nowrap}
+  .fxbox{background:#f7f9fc;border:1px solid var(--line);border-radius:6px;
+         padding:11px 14px;margin:12px 0;text-align:center;line-height:2}
+  .tag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:4px;
+       border:1px solid var(--blue-b);background:var(--blue-l);color:#1e3a8a;margin-right:4px}
+  .tag.w{border-color:var(--amber-b);background:var(--amber-l);color:#92400e}
+  .tag.v{border-color:var(--violet-b);background:var(--violet-l);color:#5b21b6}
+  .tag.t{border-color:var(--teal-b);background:var(--teal-l);color:#115e59}
+  footer{margin-top:44px;padding-top:14px;border-top:1px solid var(--line);
+         font-size:12px;color:#9aa3b0}
+  @media print{
+    body{background:#fff}
+    .page{box-shadow:none;padding:0;max-width:none}
+    .fig,table,.fxbox,tr{break-inside:avoid}
+    h2{break-after:avoid}
+    @page{size:A4;margin:15mm 14mm}
+  }
+</style>
+</head>
+<body>
+<div style="max-width:960px;margin:0 auto;padding:14px 20px;background:#fff4e5;
+     border:1px solid #f0c48a;border-left:6px solid #d97706;border-radius:8px;
+     font:13.5px/1.7 'PingFang SC',Arial,sans-serif;color:#5b3a00">
+  <b>⚠ 版本提示（2026-12-01 加注）</b><br>
+  本文件是 2026-11-21 的<b>设计稿</b>，其中的结构（WCH 先验、WTConv、1/16 头、五档融合等）
+  已经在后续实现里被替换或删除。当前代码是 <code>In_model_daw.py</code> 的 v2：
+  <b>WCH / WTConv 移出网络</b>、<b>先验改为零参数 <code>local_contrast_prior</code></b>、
+  <b>1/16 头已删</b>、<b>四级双分支下采样 WaveletDown</b>、<b>粗门控细 skip + 全分辨率先验调制</b>。
+  以代码为准的说明见同目录 <code>README.md</code> 与 <code>使用说明.md</code>；
+  与当前代码一致的结构图见 <code>vis_arch/架构图1_前向数据流.png</code>、
+  <code>vis_arch/架构图2_模块内部.png</code>。
+  本文保留的价值在于：设计动机、失败预案与推导过程仍然成立。
+</div>
+<div class="page">
+
+<header>
+  <h1>DAW-UNet：面向红外小目标检测的小波—双注意力 U 型网络</h1>
+  <div class="meta">TinyObj 项目 · IRSTD-1k / NUAA-SIRST / NUDT-SIRST · 原生分辨率 · 2026-11-21</div>
+  <div class="abstract">
+    <b>摘要</b>　本文给出一个按“数据约束”倒推出来的分割网络。它有四个决定性的结构选择：
+    <b>①</b> 下采样停在 1/16，因为 6 px 的目标到 1/16 只剩 0.4 px；
+    <b>②</b> 取消预处理通道，输入只有两路——<b>原图</b>和<b>本网络自己算的小波先验</b>；小波在三个位置出现：输入端条件高通、深层上下文、解码端合成上采样，但<b>绝不承担降采样</b>；
+    <b>③</b> 所谓“反注意力”改用注意力矩阵的<b>列统计稀有度</b>实现，而不是 <span class="fx">softmax(−QK<sup>T</sup>)</span>；
+    <b>④</b> 跨尺度跳跃注意力的输出只做<b>门</b>和<b>小幅度语义残差</b>，细节特征的载体仍然是原来的 skip。
+    全文只用一条判据自检：<b>任何会把 5 px 目标峰值在前两层缩小 2 倍以上的操作，都不该出现。</b>
+  </div>
+</header>
+
+<!-- ============ 1 ============ -->
+<h2><span class="num">01</span>设计依据：三条来自数据的硬约束</h2>
+
+<p>结构不是先想出来的，是从数据里量出来的。三个数据集的实际统计决定了下面每一条设计。</p>
+
+<table>
+  <thead><tr><th>约束</th><th>实测数字</th><th>结构后果</th></tr></thead>
+  <tbody>
+    <tr><td>目标绝对尺寸很小</td><td>等效直径中位数 5.0 / 5.0 / 6.3 px（NUAA / NUDT / IRSTD）</td><td>1/4 以下目标退化为“亚像素能量团”，网络必须停在 1/16，且前两层不能有任何平滑</td></tr>
+    <tr><td>正样本极稀</td><td>正像素占比 0.029%–0.066%</td><td>2 类 softmax + 逐图 Tversky，不能用 `pos_weight` 这种全局标量</td></tr>
+    <tr><td>背景杂波密集</td><td>IRSTD-1k 每图 61.5 个“响应≥0.8×目标”的连通域</td><td>孔径变大没用，真正需要的是“跨尺度一致性”与“背景结构感知”</td></tr>
+  </tbody>
+</table>
+
+<div class="fig">
+<svg viewBox="0 0 880 250" role="img" aria-label="目标在不同层级的像素尺寸">
+  <defs>
+    <marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#1d4ed8"/></marker>
+  </defs>
+  <!-- baseline -->
+  <line x1="40" y1="196" x2="840" y2="196" stroke="#c9d1dd" stroke-width="1"/>
+
+  <!-- bars: centers 110,270,430,590,750 -->
+  <g font-size="11" text-anchor="middle">
+    <rect x="80" y="104" width="60" height="92" fill="#dbeafe" stroke="#93b4f5"/>
+    <text x="110" y="98" fill="#1e3a8a">6.3 px</text>
+    <text x="110" y="216" fill="#1a1d23" font-size="11.5">1/1</text>
+    <text x="110" y="234" fill="#0f766e" font-size="10">r ≤ 3</text>
+
+    <rect x="240" y="149" width="60" height="47" fill="#dbeafe" stroke="#93b4f5"/>
+    <text x="270" y="143" fill="#1e3a8a">3.2 px</text>
+    <text x="270" y="216" fill="#1a1d23" font-size="11.5">1/2</text>
+    <text x="270" y="234" fill="#0f766e" font-size="10">r ≤ 2</text>
+
+    <rect x="400" y="173" width="60" height="23" fill="#e8eef7" stroke="#c9d1dd"/>
+    <text x="430" y="167" fill="#475569">1.6 px</text>
+    <text x="430" y="216" fill="#1a1d23" font-size="11.5">1/4</text>
+    <text x="430" y="234" fill="#b45309" font-size="10">只能 r = 1</text>
+
+    <rect x="560" y="185" width="60" height="11" fill="#eef1f6" stroke="#d7dde7"/>
+    <text x="590" y="179" fill="#64748b">0.8 px</text>
+    <text x="590" y="216" fill="#1a1d23" font-size="11.5">1/8</text>
+    <text x="590" y="234" fill="#94a3b8" font-size="10">上下文层</text>
+
+    <rect x="720" y="190" width="60" height="6" fill="#f4f6f9" stroke="#e3e7ee"/>
+    <text x="750" y="184" fill="#94a3b8">0.4 px</text>
+    <text x="750" y="216" fill="#1a1d23" font-size="11.5">1/16</text>
+    <text x="750" y="234" fill="#94a3b8" font-size="10">上下文层</text>
+  </g>
+
+  <!-- 1px limit drawn on top -->
+  <line x1="46" y1="181" x2="836" y2="181" stroke="#b45309" stroke-width="1" stroke-dasharray="5 4"/>
+  <text x="838" y="176" font-size="10" fill="#b45309" text-anchor="end">1 px：像素精度的极限</text>
+
+  <text x="40" y="34" font-size="11" fill="#5b6472">目标在各层的像素直径（IRSTD-1k，512×512 输入；柱高按像素数等比）</text>
+  <text x="40" y="56" font-size="10.5" fill="#0f766e">下方标注为该层可用的空洞率上限：采样间距不得超过目标半径</text>
+</svg>
+<div class="cap">图 1　尺度—尺寸约束。柱高就是目标在该层的实际像素直径。1/4 之后柱高低于 2 px，任何 dilation 都会开始采样不到目标。</div>
+</div>
+
+<div class="callout">
+  <b>关键不变量</b>
+  前两层（1/1、1/2）只做“保峰值”的工作：小卷积核、小 dilation、无池化、无低频加权。所有语义层面的操作下移到 1/8 以后。
+</div>
+
+<!-- ============ 2 ============ -->
+<h2><span class="num">02</span>总体架构</h2>
+
+<p>整体仍是 U 形：编码器四级下采样到 1/16，解码器对称回到 1/1，四级跳跃连接。区别在于每一级用的算子不同，而且都对应到一个具体缺陷。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 640" role="img" aria-label="DAW-UNet 总体架构">
+  <defs>
+    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#1d4ed8"/></marker>
+    <marker id="a2t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#0f766e"/></marker>
+    <marker id="a2v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#6d28d9"/></marker>
+  </defs>
+
+  <!-- input / output -->
+  <rect x="40" y="10" width="180" height="44" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="130" y="29" font-size="11" text-anchor="middle" fill="#1a1d23">灰度原图 + 小波先验 P</text>
+  <text x="130" y="44" font-size="9.5" text-anchor="middle" fill="#5b6472">双通道，无预处理</text>
+  <line x1="130" y1="54" x2="130" y2="68" stroke="#1d4ed8" stroke-width="1.2" marker-end="url(#a2)"/>
+
+  <rect x="660" y="10" width="180" height="44" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="750" y="29" font-size="11" text-anchor="middle" fill="#1a1d23">1×1 → 2 类 logits</text>
+  <text x="750" y="44" font-size="9.5" text-anchor="middle" fill="#5b6472">推理取 softmax[:,1]</text>
+  <line x1="750" y1="70" x2="750" y2="56" stroke="#1d4ed8" stroke-width="1.2" marker-end="url(#a2)"/>
+
+  <!-- encoder boxes -->
+  <g>
+    <rect x="40" y="70" width="180" height="64" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+    <text x="130" y="90" font-size="11" text-anchor="middle" fill="#1e3a8a">1/1 · 32 通道</text>
+    <text x="130" y="108" font-size="9.5" text-anchor="middle" fill="#334155">MSBlock r=1,2,3 + CA</text>
+    <text x="130" y="124" font-size="9.5" text-anchor="middle" fill="#334155">灰度门控 P 的融合 + CA</text>
+
+    <rect x="40" y="170" width="180" height="64" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+    <text x="130" y="190" font-size="11" text-anchor="middle" fill="#1e3a8a">1/2 · 64 通道</text>
+    <text x="130" y="208" font-size="9.5" text-anchor="middle" fill="#334155">MSBlock r=1 (r=2 备选)</text>
+    <text x="130" y="224" font-size="9.5" text-anchor="middle" fill="#334155">stride-2 DS 卷积 + CA</text>
+
+    <rect x="40" y="270" width="180" height="64" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+    <text x="130" y="290" font-size="11" text-anchor="middle" fill="#1e3a8a">1/4 · 128 通道</text>
+    <text x="130" y="308" font-size="9.5" text-anchor="middle" fill="#334155">3×3 + 5×5（无 dilation）</text>
+    <text x="130" y="324" font-size="9.5" text-anchor="middle" fill="#334155">stride-2 DS 卷积 + CA</text>
+
+    <rect x="40" y="370" width="180" height="64" rx="6" fill="#f5f3ff" stroke="#ddd6fe"/>
+    <text x="130" y="390" font-size="11" text-anchor="middle" fill="#4c1d95">1/8 · 256 通道</text>
+    <text x="130" y="408" font-size="9.5" text-anchor="middle" fill="#334155">WTConv ℓ2 + ASPP 1,2,4</text>
+    <text x="130" y="424" font-size="9.5" text-anchor="middle" fill="#5b21b6">CA + 稀有度双注意力</text>
+  </g>
+
+  <!-- bottleneck -->
+  <rect x="330" y="450" width="200" height="64" rx="6" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="430" y="470" font-size="11" text-anchor="middle" fill="#92400e">1/16 · 512 通道（瓶颈）</text>
+  <text x="430" y="488" font-size="9.5" text-anchor="middle" fill="#334155">WTConv ℓ2 + ASPP 1,2,4,8</text>
+  <text x="430" y="504" font-size="9.5" text-anchor="middle" fill="#5b21b6">CA + 稀有度双注意力</text>
+
+  <!-- decoder boxes -->
+  <g>
+    <rect x="660" y="370" width="180" height="64" rx="6" fill="#f5f3ff" stroke="#ddd6fe"/>
+    <text x="750" y="390" font-size="11" text-anchor="middle" fill="#4c1d95">1/8 · 256 通道</text>
+    <text x="750" y="408" font-size="9.5" text-anchor="middle" fill="#334155">WaveletUp + CSFA</text>
+    <text x="750" y="424" font-size="9.5" text-anchor="middle" fill="#334155">细节子带回注 + CA</text>
+
+    <rect x="660" y="270" width="180" height="64" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+    <text x="750" y="290" font-size="11" text-anchor="middle" fill="#1e3a8a">1/4 · 128 通道</text>
+    <text x="750" y="308" font-size="9.5" text-anchor="middle" fill="#334155">WaveletUp + CSFA</text>
+    <text x="750" y="324" font-size="9.5" text-anchor="middle" fill="#334155">细节子带回注 + CA</text>
+
+    <rect x="660" y="170" width="180" height="64" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+    <text x="750" y="190" font-size="11" text-anchor="middle" fill="#1e3a8a">1/2 · 64 通道</text>
+    <text x="750" y="208" font-size="9.5" text-anchor="middle" fill="#334155">WaveletUp → 拼接融合</text>
+    <text x="750" y="224" font-size="9.5" text-anchor="middle" fill="#334155">+ CA（无空间注意力）</text>
+
+    <rect x="660" y="70" width="180" height="64" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+    <text x="750" y="90" font-size="11" text-anchor="middle" fill="#1e3a8a">1/1 · 32 通道</text>
+    <text x="750" y="108" font-size="9.5" text-anchor="middle" fill="#334155">WaveletUp + P 门控</text>
+    <text x="750" y="124" font-size="9.5" text-anchor="middle" fill="#334155">1×1 + CA · 深监督头</text>
+  </g>
+
+  <!-- encoder arrows -->
+  <g stroke="#1d4ed8" stroke-width="1.2" fill="none">
+    <line x1="130" y1="134" x2="130" y2="166" marker-end="url(#a2)"/>
+    <line x1="130" y1="234" x2="130" y2="266" marker-end="url(#a2)"/>
+    <line x1="130" y1="334" x2="130" y2="366" marker-end="url(#a2)"/>
+    <polyline points="130,434 130,482 326,482" marker-end="url(#a2)"/>
+  </g>
+  <text x="142" y="155" font-size="9.5" fill="#5b6472">↓2</text>
+  <text x="142" y="255" font-size="9.5" fill="#5b6472">↓2</text>
+  <text x="142" y="355" font-size="9.5" fill="#5b6472">↓2</text>
+  <text x="196" y="474" font-size="9.5" fill="#5b6472">↓2</text>
+
+  <!-- bottleneck to decoder -->
+  <polyline points="534,482 748,482 748,437" stroke="#1d4ed8" stroke-width="1.2" fill="none" marker-end="url(#a2)"/>
+  <!-- decoder arrows -->
+  <g stroke="#1d4ed8" stroke-width="1.2" fill="none">
+    <line x1="748" y1="370" x2="748" y2="338" marker-end="url(#a2)"/>
+    <line x1="748" y1="270" x2="748" y2="238" marker-end="url(#a2)"/>
+    <line x1="748" y1="170" x2="748" y2="138" marker-end="url(#a2)"/>
+  </g>
+  <text x="758" y="357" font-size="9.5" fill="#5b6472">↑2</text>
+  <text x="758" y="257" font-size="9.5" fill="#5b6472">↑2</text>
+  <text x="758" y="157" font-size="9.5" fill="#5b6472">↑2</text>
+
+  <!-- skip connections -->
+  <g stroke="#0f766e" stroke-width="1.2" fill="none">
+    <line x1="220" y1="102" x2="652" y2="102" marker-end="url(#a2t)"/>
+    <line x1="220" y1="202" x2="652" y2="202" marker-end="url(#a2t)"/>
+    <line x1="220" y1="302" x2="652" y2="302" marker-end="url(#a2t)"/>
+    <line x1="220" y1="402" x2="652" y2="402" marker-end="url(#a2t)"/>
+  </g>
+  <g font-size="9" fill="#0f766e" text-anchor="middle">
+    <text x="436" y="96">拼接 + P 门控 + CA</text>
+    <text x="436" y="196">拼接 + CA（无空间注意力）</text>
+    <text x="436" y="296">CSFA 门控 + 细节旁路</text>
+    <text x="436" y="396">CSFA 门控 + 细节旁路</text>
+  </g>
+
+  <!-- legend -->
+  <g font-size="9.5" fill="#5b6472">
+    <rect x="40" y="556" width="12" height="12" fill="#eef2ff" stroke="#c7d2fe"/>
+    <text x="58" y="566">编码（保峰值）</text>
+    <rect x="160" y="556" width="12" height="12" fill="#f5f3ff" stroke="#ddd6fe"/>
+    <text x="178" y="566">含注意力的深层</text>
+    <rect x="290" y="556" width="12" height="12" fill="#fffbeb" stroke="#fde68a"/>
+    <text x="308" y="566">瓶颈</text>
+    <rect x="360" y="556" width="12" height="12" fill="#f0fdfa" stroke="#99f6e4"/>
+    <text x="378" y="566">跳跃连接</text>
+  </g>
+  <text x="40" y="592" font-size="9.5" fill="#94a3b8">下采样一律为 stride-2 depthwise 3×3 + 1×1；上采样一律为小波合成（k=s=2）。</text>
+</svg>
+<div class="cap">图 2　DAW-UNet 总体结构。左列编码、右列解码、底部瓶颈；绿色横向箭头是跳跃连接，其中 1/4、1/8 带 CSFA 门控，1/2 只做拼接。</div>
+</div>
+
+<!-- ============ 3 ============ -->
+<h2><span class="num">03</span>前端：只有两路输入——原图与小波先验</h2>
+
+<p>输入砍到两路：灰度原图 I，以及由 I 直接做 Haar 分解得到的先验 P。不再走 <i>In_preprocess.py</i> 的增强通道。理由是它的三个问题都已在诊断文档里被实测过：块熵图带 4 px 棋盘纹（块边界不连续）、尺度集随图像尺寸漂移（同一张图 resize 一下，info 的语义就变了）、三个致命参数写死（<span class="fx">sigmoid(info−4)</span> 的偏移、各尺度等权、<span class="fx">MIN_BLOCK=4</span> 与目标尺寸无关）。这三件事恰好是小波分解天然能解决的：无块边界、尺度按像素固定、门限可学习。</p>
+
+<p>融合仍然要<b>非对称</b>：灰度是可信通道（绝对辐射 + 形状），P 只是“这里值得看一眼”的提示，不能让 P 的误报平等地进主干。所以门由灰度产生，P 只能从灰度点头的位置进来。</p>
+
+<div class="fxbox">
+<span class="fx">X₀ = Conv₃ₓ₃(I) + σ( Conv₁ₓ₁(I) ) ⊙ Conv₃ₓ₃(P)</span><br>
+<span class="fx">X₀ ∈ ℝ<sup>32×H×W</sup>，之后立即接一个 SE-lite 通道注意力</span>
+</div>
+
+<p>这等于把“预处理”整个搬进第 0 层：算子还是那套（多尺度高通 + 门控），但变成可学习、可被监督的——P 上挂 0.1 权重的辅助 BCE，推理时还能单独打出来当图看。§08 的 A1–A3 就是专门验证“它是否真的比块熵强”。</p>
+
+<p>P 由<b>小波条件高通</b>（Wavelet Conditional High-pass，WCH）产生。它把“前景抑制背景”这件事从“再调一个预处理算子”变成“判断这片背景允不允许这个高频存在”。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 290" role="img" aria-label="小波条件高通模块">
+  <defs>
+    <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#1d4ed8"/></marker>
+    <marker id="a3w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#b45309"/></marker>
+  </defs>
+
+  <rect x="14" y="40" width="78" height="56" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="53" y="62" font-size="10.5" text-anchor="middle">灰度 I</text>
+  <text x="53" y="80" font-size="9" text-anchor="middle" fill="#5b6472">1/1 分辨率</text>
+
+  <rect x="112" y="40" width="126" height="56" rx="6" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="175" y="62" font-size="10" text-anchor="middle">Haar 分解</text>
+  <text x="175" y="80" font-size="9" text-anchor="middle" fill="#92400e">j = 1, 2, 3</text>
+
+  <rect x="258" y="40" width="112" height="56" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="314" y="62" font-size="10" text-anchor="middle">E_j = ‖H,V,D‖</text>
+  <text x="314" y="80" font-size="9" text-anchor="middle" fill="#5b6472">小尺度细节能量</text>
+
+  <circle cx="392" cy="68" r="14" fill="#fff" stroke="#b45309"/>
+  <text x="392" y="73" font-size="13" text-anchor="middle" fill="#b45309">⊙</text>
+
+  <rect x="418" y="40" width="118" height="56" rx="6" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="477" y="60" font-size="9.5" text-anchor="middle" fill="#115e59">ρ 各向同性</text>
+  <text x="477" y="78" font-size="9.5" text-anchor="middle" fill="#115e59">c 跨尺度一致</text>
+
+  <rect x="554" y="40" width="52" height="56" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="580" y="72" font-size="10" text-anchor="middle">1×1</text>
+
+  <rect x="624" y="40" width="50" height="56" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="649" y="72" font-size="10" text-anchor="middle">p_j</text>
+
+  <rect x="692" y="40" width="96" height="56" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="740" y="62" font-size="9.5" text-anchor="middle" fill="#1e3a8a">noisy-OR</text>
+  <text x="740" y="78" font-size="9" text-anchor="middle" fill="#1e3a8a">1−∏(1−p_j)</text>
+
+  <rect x="796" y="40" width="66" height="56" rx="6" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="829" y="62" font-size="10" text-anchor="middle" fill="#92400e">P</text>
+  <text x="829" y="78" font-size="9" text-anchor="middle" fill="#92400e">1 通道</text>
+
+  <!-- gate lane -->
+  <rect x="258" y="188" width="112" height="56" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="314" y="210" font-size="9.5" text-anchor="middle">S_b = |LH₃|+|HL₃|</text>
+  <text x="314" y="228" font-size="9" text-anchor="middle" fill="#5b6472">大尺度结构边缘</text>
+
+  <rect x="392" y="188" width="76" height="56" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="430" y="220" font-size="9.5" text-anchor="middle">blur 5×5</text>
+
+  <rect x="490" y="188" width="118" height="56" rx="6" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="549" y="208" font-size="9.5" text-anchor="middle" fill="#115e59">g = τ²/(τ²+blur)</text>
+  <text x="549" y="226" font-size="9" text-anchor="middle" fill="#115e59">g ∈ [0.3, 1]，τ 可学习</text>
+
+  <!-- arrows -->
+  <g stroke="#1d4ed8" stroke-width="1.1" fill="none">
+    <line x1="92" y1="68" x2="108" y2="68" marker-end="url(#a3)"/>
+    <line x1="238" y1="68" x2="254" y2="68" marker-end="url(#a3)"/>
+    <line x1="370" y1="68" x2="376" y2="68" marker-end="url(#a3)"/>
+    <line x1="406" y1="68" x2="414" y2="68" marker-end="url(#a3)"/>
+    <line x1="536" y1="68" x2="550" y2="68" marker-end="url(#a3)"/>
+    <line x1="606" y1="68" x2="620" y2="68" marker-end="url(#a3)"/>
+    <line x1="674" y1="68" x2="688" y2="68" marker-end="url(#a3)"/>
+    <line x1="788" y1="68" x2="792" y2="68" marker-end="url(#a3)"/>
+  </g>
+  <g stroke="#b45309" stroke-width="1.1" fill="none">
+    <line x1="370" y1="216" x2="388" y2="216" marker-end="url(#a3w)"/>
+    <line x1="468" y1="216" x2="486" y2="216" marker-end="url(#a3w)"/>
+    <polyline points="549,188 549,150 392,150 392,84" marker-end="url(#a3w)"/>
+  </g>
+  <text x="556" y="146" font-size="9" fill="#b45309">乘性门控</text>
+
+  <text x="14" y="270" font-size="9.5" fill="#5b6472">细节尺度 j_d = 1, 2（目标尺度）；背景尺度 j_b = 3，必须满足 j_b ≥ 2·j_d，否则门会把目标自己压掉。</text>
+  <text x="14" y="286" font-size="9.5" fill="#b45309">门下限 g_min = 0.3：贴云边的小目标不允许被门压死，宁可多留一点虚警。</text>
+</svg>
+<div class="cap">图 3　WCH 条件高通。上支路用目标尺度的细节能量做候选；下支路用<b>大尺度</b>的高频（即背景的结构边缘）做门——不是用低频亮度做门，这是避免自抑制的关键。</div>
+</div>
+
+<h3>为什么门要用“大尺度高频”，而不是“低频亮度”</h3>
+
+<p>5 px 目标在 j=2（4 px 单元）上占 1.2–1.5 个单元，它的自身能量会进入背景估计，减完只剩“环亮中心暗”的甜甜圈——这正是传统 top-hat 的老问题。而它在 j=3（8 px 单元）上只占 0.6–0.8 个单元，贡献不到单个单元的 1/64，几乎不影响背景；同时它<b>不会</b>在 j=3 产生大尺度边缘（那正是“结构”的定义）。所以 <span class="fx">S_b</span> 在目标处接近 0、门开着，在云边和地形轮廓处很大、门关着。</p>
+
+<table>
+  <thead><tr><th>杂波形态</th><th>对应门</th><th>小波域计算</th><th>代价</th></tr></thead>
+  <tbody>
+    <tr><td>长边缘（云边、水面波纹、建筑轮廓）</td><td>结构门 g</td><td><span class="fx">|LH₃| + |HL₃|</span> → blur → 比值</td><td>O(N)</td></tr>
+    <tr><td>一维细线（栏杆、沟渠、地平线）</td><td>各向同性 ρ</td><td><span class="fx">2|H||V| / (H²+V²)</span></td><td>O(N)</td></tr>
+    <tr><td>1–2 px 孤立坏点、传感器噪声</td><td>跨尺度一致 c</td><td><span class="fx">min(E₁,E₂) / max(E₁,E₂)</span></td><td>O(N)</td></tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <b>融合方式必须是 noisy-OR，不是加权和</b>
+  目标只在一个尺度上强，其余尺度接近 0；加权和会被最粗的尺度稀释（5 px 的响应除以 4 就掉到背景水平）。概率图用 <span class="fx">P = 1 − ∏(1 − p_j)</span>，logit 用 max——语义是“任一尺度判为前景就保留”。
+</div>
+
+<!-- ============ 4 ============ -->
+<h2><span class="num">04</span>编码器：小尺度多尺度块与小波卷积</h2>
+
+<h3>4.1 浅层：MSBlock，dilation 有硬上限</h3>
+
+<p>多尺度是小目标检测的正解，但它的价值在于<b>“同一位置在多个尺度上能不能互相印证”</b>，而不是“把窗口做大”。用 dilation 做多尺度时有一条硬约束：3×3、dilation r 只采样 9 个点，采样间距就是 r；<span class="fx">r &gt; d_s/2</span> 时采样点会落在目标之外，响应幅度按落入点数成比例衰减（最坏只剩 1/9），同时位置会错开 1–2 px——对 5 px 目标就是 IoU 从 0.9 掉到 0.3。</p>
+
+<table>
+  <thead><tr><th>层</th><th>目标直径 d_s</th><th>允许的 r</th><th>MSBlock 配置</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="c">1/1</td><td class="c">6.3 px</td><td class="c">≤ 3</td><td>{3×3 r=1, 3×3 r=2, 5×5 r=1}</td><td>三个分支各自 1×1 后<b>相加</b>，不做 concat</td></tr>
+    <tr><td class="c">1/2</td><td class="c">3.2 px</td><td class="c">≤ 2</td><td>{3×3 r=1, 3×3 r=2}</td><td>r=2 会掉约 8/9 的对比，靠细节子带补回</td></tr>
+    <tr><td class="c">1/4</td><td class="c">1.6 px</td><td class="c">只能 1</td><td>{3×3 r=1, 5×5 r=1}</td><td>任何 dilation 都在采样不到</td></tr>
+    <tr><td class="c">1/8</td><td class="c">0.8 px</td><td class="c">任意（已无像素意义）</td><td>ASPP-lite {r=1,2,4} + 全局池化</td><td>这里做的是“背景是什么”，不是“目标在哪”</td></tr>
+    <tr><td class="c">1/16</td><td class="c">0.4 px</td><td class="c">任意</td><td>ASPP-lite {r=1,2,4,8} + 全局池化</td><td>必须带 r=1 与全局分支，否则 gridding</td></tr>
+  </tbody>
+</table>
+
+<div class="callout ok">
+  <b>一句话区分两种多尺度</b>
+  浅层的并联空洞卷积给的是“不同半径的上下文”；而真正区分“真目标 / 1 px 坏点 / 200 px 波纹”的量是<b>尺度间的一致性</b>——前者在 j₁ 和 j₂ 都亮，坏点只在小尺度亮，波纹只在大尺度亮。这个量只能从小波分解里拿，dilation 给不了。
+</div>
+
+<h3>4.2 深层：WTConv，只用它的“低频上下文”，不用它的“目标提取”</h3>
+
+<p>WTConv（Finder et al., ECCV 2024）的定义是 <span class="fx">Y = IWT(Conv(W, WT(X)))</span>，W 是 k×k 的 depthwise 核、输入通道是原来的 4 倍；参数 <span class="fx">ℓ·4ck²</span>，感受野 <span class="fx">2<sup>ℓ</sup>k</span>。级联时每级只对 LL 再分解，聚合靠逆变换的线性性把粗级输出加回本级 LL 槽位。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 240" role="img" aria-label="WTConv 数据流与幅度对比">
+  <defs>
+    <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#1d4ed8"/></marker>
+  </defs>
+
+  <text x="0" y="18" font-size="10.5" fill="#1a1d23">(a) 单层 WTConv 数据流</text>
+
+  <rect x="0" y="44" width="62" height="52" rx="5" fill="#fff" stroke="#c9d1dd"/>
+  <text x="31" y="74" font-size="10" text-anchor="middle">X</text>
+
+  <rect x="80" y="44" width="58" height="52" rx="5" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="109" y="66" font-size="9.5" text-anchor="middle">WT</text>
+  <text x="109" y="80" font-size="8.5" text-anchor="middle" fill="#92400e">2×2 / s2</text>
+
+  <g>
+    <rect x="154" y="36" width="34" height="34" fill="#f8fafc" stroke="#c9d1dd"/><text x="171" y="57" font-size="9" text-anchor="middle" fill="#92400e">LL</text>
+    <rect x="188" y="36" width="34" height="34" fill="#f8fafc" stroke="#c9d1dd"/><text x="205" y="57" font-size="9" text-anchor="middle">LH</text>
+    <rect x="154" y="70" width="34" height="34" fill="#f8fafc" stroke="#c9d1dd"/><text x="171" y="91" font-size="9" text-anchor="middle">HL</text>
+    <rect x="188" y="70" width="34" height="34" fill="#f8fafc" stroke="#c9d1dd"/><text x="205" y="91" font-size="9" text-anchor="middle">HH</text>
+  </g>
+
+  <rect x="238" y="44" width="86" height="52" rx="5" fill="#fff" stroke="#c9d1dd"/>
+  <text x="281" y="64" font-size="9.5" text-anchor="middle">k×k dw</text>
+  <text x="281" y="79" font-size="8.5" text-anchor="middle" fill="#5b6472">groups=4C</text>
+
+  <rect x="336" y="44" width="56" height="52" rx="5" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="364" y="74" font-size="9.5" text-anchor="middle">IWT</text>
+
+  <rect x="404" y="44" width="58" height="52" rx="5" fill="#fff" stroke="#c9d1dd"/>
+  <text x="433" y="66" font-size="9.5" text-anchor="middle">1×1</text>
+  <text x="433" y="80" font-size="8.5" text-anchor="middle" fill="#5b6472">+ GELU</text>
+
+  <g stroke="#1d4ed8" stroke-width="1.1" fill="none">
+    <line x1="62" y1="70" x2="76" y2="70" marker-end="url(#a4)"/>
+    <line x1="138" y1="70" x2="150" y2="70" marker-end="url(#a4)"/>
+    <line x1="222" y1="70" x2="234" y2="70" marker-end="url(#a4)"/>
+    <line x1="324" y1="70" x2="332" y2="70" marker-end="url(#a4)"/>
+    <line x1="392" y1="70" x2="400" y2="70" marker-end="url(#a4)"/>
+  </g>
+
+  <text x="0" y="128" font-size="9" fill="#5b6472">级联：每级只对 LL 再分解；粗级输出 Z 加回本级 LL 槽位再 IWT，等价于多尺度卷积输出相加。</text>
+  <text x="0" y="146" font-size="9" fill="#b45309">归一化只能做 channel-wise scaling：对子带分别做 BN 会破坏与原域归一化的对应关系。</text>
+
+  <!-- panel b -->
+  <line x1="560" y1="0" x2="560" y2="200" stroke="#edf0f4"/>
+  <text x="576" y="18" font-size="10.5" fill="#1a1d23">(b) 为什么低频会压掉目标</text>
+
+  <text x="576" y="46" font-size="9" fill="#92400e">LL（2×2 求和）</text>
+  <rect x="576" y="52" width="230" height="22" fill="#fde68a" stroke="#f0c46c"/>
+  <text x="576" y="90" font-size="9" fill="#1d4ed8">H（2×2 差分）</text>
+  <rect x="576" y="96" width="60" height="22" fill="#bfdbfe" stroke="#93b4f5"/>
+
+  <line x1="576" y1="124" x2="860" y2="124" stroke="#e3e7ee"/>
+
+  <text x="576" y="146" font-size="9" fill="#334155">同一 5 px 亮斑：LL 系数约为细节系数的 4–8 倍。</text>
+  <text x="576" y="164" font-size="9" fill="#334155">两级相加做 IWT 时，目标的响应被自己的低频稀释。</text>
+  <text x="576" y="186" font-size="9" fill="#b45309">→ 1/1–1/4 不用 WTConv；只放 1/8、1/16。</text>
+</svg>
+<div class="cap">图 4　WTConv 的机制与它的适用边界。左：单层数据流（分解 → 子带卷积 → 逆变换 → 1×1）。右：低频系数与细节系数的幅度差，这决定了它只能用于“已经不需要像素级定位”的深层。</div>
+</div>
+
+<p>这个论文的消融也印证了同一件事：只用低频（0.63 M 参数）Top-1 是 81.46，只用高频（1.57 M）是 81.24，两者都用 81.75；而它的主要卖点是 <b>shape bias 提升 8–12%</b>。也就是说 WTConv 强化的是“看整体轮廓”的倾向——对“在平坦背景里找一个 5 px 亮斑”恰好是负资产。所以它只出现在 1/8 和 1/16：那里目标已经不存在，剩下的是“这片背景平不平、有没有大结构”，低频正是需要的答案。</p>
+
+<div class="callout">
+  <b>MPS 上的实测风险</b>
+  论文的 limitation 明说 WT-conv-IWT 的串行小算子开销可能超过计算本身。一次 ℓ=2 的 WTConv 约 6 个小 op，而一个 7×7 depthwise 只有 1 个；MPS 的调度开销比 CUDA 高，很可能出现“FLOPs 只有 1/10、wall time 反而更慢”。落地第一件事是用 benchmark 把两者各测一遍，别信 FLOPs。规避手段：4 个子带的卷积合并成一次 <span class="fx">groups=4c</span>；ℓ 固定为 2。
+</div>
+
+<!-- ============ 5 ============ -->
+<h2><span class="num">05</span>注意力：稀有度双注意力与跨尺度门控</h2>
+
+<h3>5.1 稀有度双注意力（DSRA）</h3>
+
+<p>原始设想是“在 QK 里给相似度低的像素高分数”，字面实现 <span class="fx">softmax(−QK<sup>T</sup>)</span> 有三个问题：它和 <span class="fx">A<sub>pos</sub></span> 是同一个双线性型只翻了符号（不产生新信息）；温度固定会让分布塌成 one-hot（每个 query 只聚合一个最不像的 token）；而“最不像”在红外图里通常是云边、水面纹理、坏点——正好是 61 个杂波本身。</p>
+
+<p>目标最本质的性质是<b>“整幅图只此一个”</b>，那是稀有性，不是不相似性。稀有性可以直接从同一张 A 的<b>列统计</b>里免费拿到：</p>
+
+<div class="fxbox">
+<span class="fx">A = softmax(QK<sup>T</sup> / √d)，　r_j = Σ_i A<sub>ij</sub> / Σ<sub>i,j</sub> A<sub>ij</sub></span><br>
+<span class="fx">n_j = max(ε − r_j, 0) / Σ<sub>k</sub> max(ε − r<sub>k</sub>, 0)，　O<sub>neg</sub> = n ⊙ V</span><br>
+<span class="fx">O = O<sub>pos</sub> + λ O<sub>neg</sub>，　λ = σ(w) ≈ 0.1，　X′ = X + γ · Conv₁ₓ₁(O)</span>
+</div>
+
+<div class="fig">
+<svg viewBox="0 0 880 260" role="img" aria-label="稀有度双注意力">
+  <defs>
+    <pattern id="pg5" width="24" height="24" patternUnits="userSpaceOnUse">
+      <rect width="24" height="24" fill="#cfd8e3" stroke="#9aa8bb" stroke-width="1"/>
+    </pattern>
+    <marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#1d4ed8"/></marker>
+    <marker id="a5v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#6d28d9"/></marker>
+  </defs>
+
+  <rect x="28" y="52" width="144" height="144" fill="url(#pg5)"/>
+  <rect x="76" y="52" width="24" height="144" fill="#f8fafc" stroke="#b45309" stroke-dasharray="3 2"/>
+  <text x="28" y="44" font-size="9.5" fill="#1a1d23">A = softmax(QKᵀ/√d)</text>
+  <text x="88" y="210" font-size="9" fill="#b45309" text-anchor="middle">目标 token</text>
+
+  <!-- bars -->
+  <line x1="214" y1="196" x2="338" y2="196" stroke="#c9d1dd"/>
+  <g>
+    <rect x="222" y="76" width="14" height="120" fill="#cbd5e1"/>
+    <rect x="242" y="86" width="14" height="110" fill="#cbd5e1"/>
+    <rect x="262" y="178" width="14" height="18" fill="#fbbf24" stroke="#b45309"/>
+    <rect x="282" y="90" width="14" height="106" fill="#cbd5e1"/>
+    <rect x="302" y="82" width="14" height="114" fill="#cbd5e1"/>
+    <rect x="322" y="72" width="14" height="124" fill="#cbd5e1"/>
+  </g>
+  <text x="270" y="222" font-size="9" fill="#b45309" text-anchor="middle">列和最低 = 最稀有</text>
+
+  <rect x="368" y="106" width="64" height="60" rx="5" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="400" y="130" font-size="9.5" text-anchor="middle" fill="#115e59">n_j</text>
+  <text x="400" y="146" font-size="8.5" text-anchor="middle" fill="#115e59">归一化</text>
+
+  <rect x="456" y="34" width="108" height="50" rx="5" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="510" y="64" font-size="9.5" text-anchor="middle" fill="#1e3a8a">O_pos = A · V</text>
+
+  <rect x="456" y="122" width="108" height="50" rx="5" fill="#f5f3ff" stroke="#ddd6fe"/>
+  <text x="510" y="152" font-size="9.5" text-anchor="middle" fill="#4c1d95">O_neg = n ⊙ V</text>
+
+  <rect x="590" y="66" width="266" height="90" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="723" y="96" font-size="10.5" text-anchor="middle" fill="#1a1d23">O = O_pos + λ · O_neg</text>
+  <text x="723" y="120" font-size="9.5" text-anchor="middle" fill="#5b6472">λ = σ(w)，初值 0.1，每层一个标量</text>
+  <text x="723" y="140" font-size="9.5" text-anchor="middle" fill="#5b6472">O(N)，零额外 N² 计算</text>
+
+  <g stroke="#1d4ed8" stroke-width="1.1" fill="none">
+    <line x1="172" y1="140" x2="214" y2="140" marker-end="url(#a5)"/>
+    <line x1="338" y1="140" x2="364" y2="140" marker-end="url(#a5)"/>
+    <line x1="172" y1="60" x2="452" y2="60" marker-end="url(#a5)"/>
+    <line x1="432" y1="136" x2="452" y2="140" marker-end="url(#a5)"/>
+  </g>
+  <g stroke="#6d28d9" stroke-width="1.1" fill="none">
+    <line x1="564" y1="59" x2="586" y2="88" marker-end="url(#a5v)"/>
+    <line x1="564" y1="147" x2="586" y2="124" marker-end="url(#a5v)"/>
+  </g>
+  <text x="590" y="182" font-size="9" fill="#5b6472">X′ = X + γ·Conv₁ₓ₁(O)，γ 零初始化 → step-0 等价于基线</text>
+  <text x="28" y="246" font-size="9" fill="#5b6472">n_j 上采样回原分辨率就是“稀有度图”，可直接可视化，也是辅助监督的目标。</text>
+</svg>
+<div class="cap">图 5　稀有度双注意力。同一个 A 出两条支路：行方向做上下文聚合（O_pos），列方向做稀有度重加权（O_neg）。</div>
+</div>
+
+<h3>5.2 跨尺度门控（CSFA）</h3>
+
+<p>高层语义当 Q/K、低层当 V 的思路是对的，但输出不能当特征载体：6 px 目标在 1/8 上只有 0.8 px，用注意力生成同尺寸特征图等于用 2×2–4×4 的加权平均去填目标位置，峰值掉一半以上。所以 CSFA 只产出两样东西——一个门和一个小幅度残差，载体仍是原来的 skip。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 270" role="img" aria-label="跨尺度跳跃注意力">
+  <defs>
+    <marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#1d4ed8"/></marker>
+    <marker id="a6t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#0f766e"/></marker>
+  </defs>
+
+  <rect x="10" y="40" width="112" height="52" rx="5" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="66" y="62" font-size="9.5" text-anchor="middle" fill="#1e3a8a">Q, K ← 1×1(D)</text>
+  <text x="66" y="78" font-size="8.5" text-anchor="middle" fill="#5b6472">粗语义，池化到 ≤1024</text>
+
+  <rect x="10" y="126" width="112" height="52" rx="5" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="66" y="148" font-size="9.5" text-anchor="middle" fill="#115e59">V ← 1×1(skip)</text>
+  <text x="66" y="164" font-size="8.5" text-anchor="middle" fill="#5b6472">细细节，同一 token 网格</text>
+
+  <rect x="152" y="40" width="126" height="52" rx="5" fill="#fff" stroke="#c9d1dd"/>
+  <text x="215" y="62" font-size="9.5" text-anchor="middle">A = softmax(QKᵀ/√d)</text>
+  <text x="215" y="78" font-size="8.5" text-anchor="middle" fill="#5b6472">单头 d=64，相邻层复用</text>
+
+  <rect x="152" y="126" width="126" height="52" rx="5" fill="#fff" stroke="#c9d1dd"/>
+  <text x="215" y="156" font-size="10" text-anchor="middle">O = A · V</text>
+
+  <rect x="308" y="86" width="92" height="52" rx="5" fill="#fff" stroke="#c9d1dd"/>
+  <text x="354" y="108" font-size="9.5" text-anchor="middle">up(O)</text>
+  <text x="354" y="124" font-size="8.5" text-anchor="middle" fill="#5b6472">双线性 → 1×1</text>
+
+  <rect x="428" y="86" width="84" height="52" rx="5" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="470" y="108" font-size="9.5" text-anchor="middle" fill="#115e59">g = σ(wᵀ··)</text>
+  <text x="470" y="124" font-size="8.5" text-anchor="middle" fill="#115e59">bias 初值 +4</text>
+
+  <rect x="540" y="46" width="330" height="102" rx="6" fill="#fff" stroke="#c9d1dd"/>
+  <text x="705" y="76" font-size="10.5" text-anchor="middle" fill="#1a1d23">S′ = S ⊙ (δ + (1−δ)·g) + γ · up(W_o O)</text>
+  <text x="705" y="100" font-size="9" text-anchor="middle" fill="#5b6472">δ = 0.5：skip 永不被完全掐死</text>
+  <text x="705" y="118" font-size="9" text-anchor="middle" fill="#5b6472">γ = 0：初始时整条注意力分支为恒等</text>
+  <text x="705" y="136" font-size="9" text-anchor="middle" fill="#0f766e">g ≈ 1 → 初始门不影响 skip（等价于不加）</text>
+
+  <g stroke="#1d4ed8" stroke-width="1.1" fill="none">
+    <line x1="122" y1="66" x2="148" y2="66" marker-end="url(#a6)"/>
+    <line x1="122" y1="152" x2="148" y2="152" marker-end="url(#a6)"/>
+    <line x1="218" y1="94" x2="218" y2="122" marker-end="url(#a6)"/>
+    <line x1="278" y1="152" x2="304" y2="120" marker-end="url(#a6)"/>
+    <line x1="400" y1="112" x2="424" y2="112" marker-end="url(#a6)"/>
+    <line x1="512" y1="112" x2="536" y2="98" marker-end="url(#a6t)"/>
+  </g>
+
+  <text x="10" y="206" font-size="9" fill="#5b6472">token 上限 1024（32×32）：1/4 层单头全注意力的矩阵在 batch=4 下约 340 MB，必须压。</text>
+  <text x="10" y="224" font-size="9" fill="#5b6472">只在 1/4、1/8、1/16 用；1/2 语义几乎为零，加了只会把 3 px 峰值搞坏。</text>
+  <text x="10" y="242" font-size="9" fill="#b45309">每个 g 挂一个 1×1 头做深监督：让“抑制背景”被显式监督，而不是指望它自己长出来。</text>
+</svg>
+<div class="cap">图 6　CSFA。注意力只回答“这段背景该不该保留”，答案以门和残差的形式回注，细节本身不经过注意力。</div>
+</div>
+
+<!-- ============ 6 ============ -->
+<h2><span class="num">06</span>解码器：小波合成上采样与深监督</h2>
+
+<p>用 <span class="fx">k=4, s=2</span> 的转置卷积做上采样会产生棋盘伪影，其幅度在低对比红外图上可以和 5 px 目标的响应同量级，直接变成系统性假阳性。而 <span class="fx">k=s=2</span> 的转置卷积每个输出像素只由唯一一个 2×2 块决定，<b>结构上不可能出现棋盘</b>。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 250" role="img" aria-label="小波合成上采样">
+  <defs>
+    <marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#1d4ed8"/></marker>
+    <marker id="a7w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10z" fill="#b45309"/></marker>
+  </defs>
+
+  <rect x="10" y="86" width="66" height="52" rx="5" fill="#fff" stroke="#c9d1dd"/>
+  <text x="43" y="116" font-size="9.5" text-anchor="middle">C×H×W</text>
+
+  <rect x="92" y="86" width="52" height="52" rx="5" fill="#fff" stroke="#c9d1dd"/>
+  <text x="118" y="116" font-size="9.5" text-anchor="middle">1×1</text>
+
+  <g>
+    <rect x="166" y="78" width="32" height="32" fill="#fffbeb" stroke="#fde68a"/><text x="182" y="99" font-size="9" text-anchor="middle" fill="#92400e">LL</text>
+    <rect x="198" y="78" width="32" height="32" fill="#fffbeb" stroke="#fde68a"/><text x="214" y="99" font-size="9" text-anchor="middle">LH</text>
+    <rect x="166" y="110" width="32" height="32" fill="#fffbeb" stroke="#fde68a"/><text x="182" y="131" font-size="9" text-anchor="middle">HL</text>
+    <rect x="198" y="110" width="32" height="32" fill="#fffbeb" stroke="#fde68a"/><text x="214" y="131" font-size="9" text-anchor="middle">HH</text>
+  </g>
+  <text x="182" y="164" font-size="8.5" text-anchor="middle" fill="#92400e">4C′ 子带</text>
+
+  <rect x="250" y="82" width="152" height="58" rx="5" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="326" y="104" font-size="9.5" text-anchor="middle" fill="#115e59">ConvTranspose k=2 s=2</text>
+  <text x="326" y="120" font-size="9" text-anchor="middle" fill="#115e59">groups=C′，Haar 合成核初始化</text>
+  <text x="326" y="134" font-size="8.5" text-anchor="middle" fill="#5b6472">正交，可完美重构</text>
+
+  <rect x="420" y="86" width="52" height="52" rx="5" fill="#fff" stroke="#c9d1dd"/>
+  <text x="446" y="116" font-size="9.5" text-anchor="middle">3×3</text>
+
+  <rect x="490" y="86" width="76" height="52" rx="5" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="528" y="116" font-size="10" text-anchor="middle" fill="#1e3a8a">2H×2W</text>
+
+  <g stroke="#1d4ed8" stroke-width="1.1" fill="none">
+    <line x1="76" y1="112" x2="88" y2="112" marker-end="url(#a7)"/>
+    <line x1="144" y1="112" x2="162" y2="112" marker-end="url(#a7)"/>
+    <line x1="230" y1="112" x2="246" y2="112" marker-end="url(#a7)"/>
+    <line x1="402" y1="112" x2="416" y2="112" marker-end="url(#a7)"/>
+    <line x1="472" y1="112" x2="486" y2="112" marker-end="url(#a7)"/>
+  </g>
+
+  <!-- detail injection -->
+  <text x="166" y="48" font-size="9" fill="#b45309">编码器同层细节子带（1/2、1/4 各一份）</text>
+  <line x1="182" y1="54" x2="182" y2="74" stroke="#b45309" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#a7w)"/>
+  <line x1="300" y1="54" x2="182" y2="54" stroke="#b45309" stroke-width="1.1" stroke-dasharray="4 3"/>
+  <text x="166" y="212" font-size="9" fill="#5b6472">细节子带不经过“下采样—上采样”往返，直接进合成端；只在 1/2、1/4 做。</text>
+
+  <!-- kernels -->
+  <text x="596" y="46" font-size="9.5" fill="#1a1d23">Haar 合成核（正交，Wᵀ = W⁻¹）</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="596" y="56" width="36" height="36" fill="#fff" stroke="#c9d1dd"/><text x="605" y="79">+</text><text x="623" y="79">+</text>
+    <rect x="596" y="92" width="36" height="36" fill="#fff" stroke="#c9d1dd"/><text x="605" y="115">+</text><text x="623" y="115">+</text>
+    <text x="614" y="142" font-size="8.5" fill="#5b6472">LL</text>
+
+    <rect x="656" y="56" width="36" height="36" fill="#fff" stroke="#c9d1dd"/><text x="665" y="79">+</text><text x="683" y="79">−</text>
+    <rect x="656" y="92" width="36" height="36" fill="#fff" stroke="#c9d1dd"/><text x="665" y="115">+</text><text x="683" y="115">−</text>
+    <text x="674" y="142" font-size="8.5" fill="#5b6472">LH</text>
+
+    <rect x="716" y="56" width="36" height="36" fill="#fff" stroke="#c9d1dd"/><text x="725" y="79">+</text><text x="743" y="79">+</text>
+    <rect x="716" y="92" width="36" height="36" fill="#fff" stroke="#c9d1dd"/><text x="725" y="115">−</text><text x="743" y="115">−</text>
+    <text x="734" y="142" font-size="8.5" fill="#5b6472">HL</text>
+
+    <rect x="776" y="56" width="36" height="36" fill="#fff" stroke="#c9d1dd"/><text x="785" y="79">+</text><text x="803" y="79">−</text>
+    <rect x="776" y="92" width="36" height="36" fill="#fff" stroke="#c9d1dd"/><text x="785" y="115">−</text><text x="803" y="115">+</text>
+    <text x="794" y="142" font-size="8.5" fill="#5b6472">HH</text>
+  </g>
+  <text x="596" y="176" font-size="9" fill="#5b6472">核保持可学习（用 Haar 初始化）。</text>
+  <text x="596" y="194" font-size="9" fill="#5b6472">固定 Haar 会退化成 2×2 块复制，出现块状边界。</text>
+</svg>
+<div class="cap">图 7　WaveletUp。1×1 预测四个子带，用 Haar 合成核做 k=s=2 的转置卷积，再接 3×3 平滑子带间的不一致；编码端同层细节子带以虚线路径注入。</div>
+</div>
+
+<h3>输出与深监督</h3>
+
+<ul>
+  <li>主输出：1/1 分辨率 2 类 logits，推理取 <span class="fx">softmax[:,1]</span>。</li>
+  <li>深监督：1/2、1/4、1/8 各挂一个 1×1 头，GT 用 <b>max-pool</b> 下采样（不能用插值，5 px 目标会被抹成 0），权重 1.0 / 0.4 / 0.3 / 0.2。</li>
+  <li><b>1/16 不挂深监督</b>：那里的 GT 下采样后目标基本消失，等于在教网络“这里没有目标”。</li>
+  <li>损失：逐图 Tversky（α=0.6, β=0.4, γ=0.75）+ 类别归一化 focal（w<sub>neg</sub>=0.5）。</li>
+</ul>
+
+<!-- ============ 7 ============ -->
+<h2><span class="num">07</span>逐层规格与开销</h2>
+
+<table>
+  <thead><tr><th>层</th><th class="c">分辨率<br>(512 输入)</th><th class="c">通道</th><th>模块序列</th><th class="c">token 上限</th></tr></thead>
+  <tbody>
+    <tr><td>WCH</td><td class="c">512</td><td class="c">1</td><td>Haar 3 级 → 三道门 → noisy-OR</td><td class="c">—</td></tr>
+    <tr><td>Stem</td><td class="c">512</td><td class="c">32</td><td>灰度门控 P 融合（末尾 CA）→ MSBlock×2 → CA</td><td class="c">—</td></tr>
+    <tr><td>E1</td><td class="c">256</td><td class="c">64</td><td>DS(s2) → MSBlock×2 → CA</td><td class="c">—</td></tr>
+    <tr><td>E2</td><td class="c">128</td><td class="c">128</td><td>DS(s2) → 3×3 + 5×5 → CA</td><td class="c">—</td></tr>
+    <tr><td>E3</td><td class="c">64</td><td class="c">256</td><td>DS(s2) → WTBlock → ASPP 1,2,4 → CA → DSRA</td><td class="c">1024</td></tr>
+    <tr><td>B</td><td class="c">32</td><td class="c">512</td><td>DS(s2) → WTBlock → ASPP 1,2,4,8 → CA → DSRA</td><td class="c">1024</td></tr>
+    <tr><td>D3</td><td class="c">64</td><td class="c">256</td><td>WaveletUp → CSFA(E3) → 3×3 → CA</td><td class="c">1024</td></tr>
+    <tr><td>D2</td><td class="c">128</td><td class="c">128</td><td>WaveletUp → CSFA(E2) → 3×3 → CA</td><td class="c">1024</td></tr>
+    <tr><td>D1</td><td class="c">256</td><td class="c">64</td><td>WaveletUp → 拼接 + CA</td><td class="c">—</td></tr>
+    <tr><td>D0</td><td class="c">512</td><td class="c">32</td><td>WaveletUp → P 门控 → 3×3 → CA</td><td class="c">—</td></tr>
+    <tr><td>Head</td><td class="c">512</td><td class="c">2</td><td>1×1 → softmax</td><td class="c">—</td></tr>
+  </tbody>
+</table>
+
+<div class="callout ok">
+  <b>通道注意力：9 处，一个都不能省</b>
+  Stem、E1、E2、E3、B、D3、D2、D1、D0 —— 每个阶段的末尾各一个 SE-lite（GAP → C/8 → GELU → C → sigmoid，残差乘，初值恒等）。<b>空间注意力只在 E3、B、D3、D2 出现</b>；1/1 与 1/2 两级只保留 CA，因为那里目标是 3–6 px，任何空间重加权都在动它的峰值。WCH 与 Head 不加 CA：前者是固定 Haar 核 + 1×1，后者只有 2 个通道。
+</div>
+
+<p>参数量是估算量级：<b>轻量版约 4–6 M</b>（比现有 AttentionUNet 的 32.5 M 轻一个量级），<b>容量对齐版约 7–9 M</b>（把宽度提到 48/96/192/384/768 或每阶段 3 个 block）。消融必须在<b>同等容量</b>下比，否则“结构更好”可能只是“参数更少”或“欠拟合”。</p>
+
+<table>
+  <thead><tr><th>项</th><th>量级</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td>WTConv（1/16）</td><td>≈ 0.36 M</td><td>ℓ2·4·512·25 ≈ 0.10 M 的子带卷积 + 1×1 的 0.26 M</td></tr>
+    <tr><td>DSRA（1/8 + 1/16）</td><td>≈ 0.26 M</td><td>单头 d=64，Q/K/V/投影各 C·64</td></tr>
+    <tr><td>CSFA（3 层）</td><td>≈ 0.15 M</td><td>只做 64 维投影，不引入大矩阵</td></tr>
+    <tr><td>WCH + 细节旁路</td><td>&lt; 0.05 M</td><td>全是固定 Haar 核 + 1×1，实际参数极少</td></tr>
+  </tbody>
+</table>
+
+<!-- ============ 8 ============ -->
+<h2><span class="num">08</span>训练配方与消融</h2>
+
+<p>先钉基线，再叠结构。在负样本梯度恒为 0 的旧 loss 上换任何 backbone，都测不出差异。</p>
+
+<table>
+  <thead><tr><th class="c">组</th><th>改动</th><th>主要看</th></tr></thead>
+  <tbody>
+    <tr><td class="c">A0</td><td>现有 AttentionUNet + 修好的 loss + 2 类头 + 原生分辨率 + 官方 split</td><td>参照基线（3 数据集 × 2 seed）</td></tr>
+    <tr><td class="c">A1</td><td>输入退回<b>单通道 gray</b>（彻底不做任何增强）</td><td>预处理到底有没有用——这是最干净的一行参照</td></tr>
+    <tr><td class="c">A2</td><td>gray + P（WCH 的<b>结构门关闭</b>，即纯多尺度高通）</td><td>“小波高通”本身的价值</td></tr>
+    <tr><td class="c">A3</td><td>gray + P（<b>三道门全开</b>：结构门 / 各向同性 / 跨尺度一致）</td><td>门控贡献了多少 Fa</td></tr>
+    <tr><td class="c">A4</td><td>A3 + 浅层换 MSBlock（r 按表 3 分层）</td><td>多半径假设的收益（Pd）</td></tr>
+    <tr><td class="c">A5</td><td>A4 + 降采样换 stride-2 DS 卷积</td><td>峰值保留（Pd）</td></tr>
+    <tr><td class="c">A6</td><td>A5 + 深层 WTConv（只 1/8、1/16）</td><td>低频上下文对 Fa 的作用</td></tr>
+    <tr><td class="c">A7</td><td>A6 + CA 全层（9 处，见 §07）</td><td>最便宜的一步，也验证 CA 是否被浪费</td></tr>
+    <tr><td class="c">A8</td><td>A7 + DSRA（λ 固定 0.1）</td><td>双注意力是否有效</td></tr>
+    <tr><td class="c">A9</td><td>A8 + λ 可学习 + CSFA</td><td>λ 曲线、跨尺度门控（预期 Pd 升、Fa 降）</td></tr>
+    <tr><td class="c">A10</td><td>A9 + WaveletUp（对比双线性 / k=4 转置 / Haar 合成）</td><td>定位精度、棋盘伪影</td></tr>
+  </tbody>
+</table>
+
+<p>四个必做对照：<b>(a)</b> gray vs gray+info（A0）vs gray+P（A3）——直接回答“小波能否取代预处理”；<b>(b)</b> 门关 vs 门开（A2 vs A3）；<b>(c)</b> λ≡0 vs 可学习，以及打印 g 的均值与标准差（std→0 说明门塌了）；<b>(d)</b> 双线性 vs k=4 转置 vs Haar 合成（看棋盘伪影是否真的变成假阳性）。另外做一次跨数据集：只用 NUDT 训练、直接测 IRSTD-1k 的 201 张，不微调。</p>
+
+<!-- ============ 9 ============ -->
+<h2><span class="num">09</span>失败预案</h2>
+
+<table>
+  <thead><tr><th>现象</th><th>最可能的原因</th><th>改法</th></tr></thead>
+  <tbody>
+    <tr><td>A8 完全无收益</td><td>1/8 上的注意力对 0.8 px 目标没有意义</td><td>DSRA 移到 1/4 用 8×8 窗口注意力；1/8 只留 CSFA 的门</td></tr>
+    <tr><td>A9 掉 Pd</td><td>门被背景主导（正像素仅 0.03%）</td><td>δ 提到 0.7；门损失换 focal；目标中心 5 px 内权重×2</td></tr>
+    <tr><td>过拟合（train-val 差 &gt; 0.15 IoU）</td><td>700–1300 张图 + 四级注意力偏重</td><td>每阶段 block 降到 1；drop path 0.1；γ 由 0 改 1e-4</td></tr>
+    <tr><td>比基线明显慢</td><td>depthwise 在 MPS 上不总是快</td><td>groups=C 改 groups=4；ℓ 由 2 降到 1；先测单模块耗时</td></tr>
+    <tr><td>P 图还不如 info</td><td><span class="fx">j_b</span> 与 τ 没配好，或分解前没做归一化</td><td>先不训练，直接算 P 图与 info 图的 Fa@Pd0.9 对比；检查 <span class="fx">j_b ≥ 2j_d</span>、τ 取 <span class="fx">S_b</span> 中位数、按 p99 拉伸后再分解</td></tr>
+    <tr><td>Fa 不降</td><td>结构不是瓶颈</td><td>回到监督层：逐图 Tversky + 背景裁剪样本（诊断文档 3.1 / 3.3）</td></tr>
+  </tbody>
+</table>
+
+<!-- ============ 10 ============ -->
+<h2><span class="num">10</span>与文献的边界</h2>
+
+<table>
+  <thead><tr><th>本文模块</th><th>最近的工作</th><th>差异点（必须在论文里写清）</th></tr></thead>
+  <tbody>
+    <tr><td>小波扩感受野</td><td>WTConv, ECCV 2024</td><td>它做全局感受野的主干替换；本文只放在 1/8、1/16，且只用于上下文，浅层完全不用</td></tr>
+    <tr><td>“反注意力”</td><td>PraNet（MICCAI 2020）、Chen et al.（ECCV 2018）</td><td>同名不同物：他们是 <span class="fx">1 − σ(上采样预测)</span> 的自上而下擦除；本文是注意力矩阵的列统计稀有度</td></tr>
+    <tr><td>双注意力</td><td>CBAM / SENet</td><td>CBAM 的 SA 是卷积出的 1 通道图；本文是同一张 A 的正/稀有双支路 + 可学习 λ</td></tr>
+    <tr><td>跨尺度 skip</td><td>Attention Gate / TransUNet</td><td>本文是“高层当 QK、低层当 V、输出只做门不做载体”，且 token 上限 1024</td></tr>
+    <tr><td>小波上采样</td><td>各类 learned upsampling</td><td>k=s=2 + Haar 合成核初始化 → 结构性无棋盘，且保住 5 px 峰值</td></tr>
+  </tbody>
+</table>
+
+<p>结构论文的说服力不在模块数量，而在“每个模块对应本文数据上实测出的一个具体缺陷”。61 个杂波、0.8 px 目标、0.03% 正像素占比——把这三个数字放进引言，比堆五个模块更有用。</p>
+
+<footer>DAW-UNet 设计说明 · 所有尺寸、token、显存均为按数据集统计推导的工程估算，落地以实测为准。</footer>
+
+</div>
+</body>
+</html>

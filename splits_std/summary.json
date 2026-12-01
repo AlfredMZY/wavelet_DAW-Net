@@ -1,0 +1,29 @@
+{
+  "source": "BasicIRSTD (XinyiYing/IRSTD-Toolbox) img_idx",
+  "note": "train/test 为公开标准划分原文件；val 为 train 子集，仅供监控",
+  "seed": 42,
+  "val_ratio": 0.1,
+  "datasets": {
+    "NUDT-SIRST": {
+      "train": 663,
+      "test": 664,
+      "val": 66,
+      "val_note": "val 取自 train，仅监控，不可用 best_* 报数",
+      "total_images_local": 1327
+    },
+    "NUAA-SIRST": {
+      "train": 213,
+      "test": 214,
+      "val": 21,
+      "val_note": "val 取自 train，仅监控，不可用 best_* 报数",
+      "total_images_local": 427
+    },
+    "IRSTD-1k": {
+      "train": 800,
+      "test": 201,
+      "val": 80,
+      "val_note": "val 取自 train，仅监控，不可用 best_* 报数",
+      "total_images_local": 1001
+    }
+  }
+}

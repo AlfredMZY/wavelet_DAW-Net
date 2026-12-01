@@ -1,0 +1,90 @@
+{
+  "_说明": "默认训练配置留档（与 In_train_daw.py 的 argparse 默认值 + A10 完整结构一致）。改这个文件不会影响训练——真正生效的永远是命令行参数；每次训练实际用的值会写进 runs/<tag>/config.json。",
+  "_对应代码": "In_model_daw.py (v2) / In_train_daw.py / In_loss.py",
+
+  "硬件": {
+    "machine": "Apple M5 Pro (arm64, 64GB)",
+    "device": "mps",
+    "amp": false,
+    "实测吞吐": "batch=4, aligned 5.19M：512 单步 1196 ms（3.35 img/s）、384 689 ms、256 316 ms；纯前向 512 为 389 ms"
+  },
+
+  "数据": {
+    "datasets": ["IRSTD-1k"],
+    "data_root": "datasets",
+    "splits_dir": "splits_std",
+    "划分": {
+      "IRSTD-1k": "BasicIRSTD 官方：train 800 / test 201（另生成 80 张 val，训练脚本不读）",
+      "NUAA-SIRST": "BasicIRSTD 官方：train 213 / test 214（+21 val，不读）",
+      "NUDT-SIRST": "BasicIRSTD 官方：train 663 / test 664（+66 val，不读）"
+    },
+    "输入": "单通道灰度 [0,1]；先验 P 由 In_model_daw.local_contrast_prior() 在 forward 内部算，不是第二路输入",
+    "尺寸策略": "不 resize；pad 到 32 的整数倍（reflect），mask 补 0，并用 valid 掩膜把 pad 区排除出 loss 与指标",
+    "拼批": "bucket=true：按 (H,W)/64 分桶拼批，减少 padding；--crop >0 时自动关闭",
+    "增强": "随机水平/垂直翻转；--crop >0 时加随机裁剪（80% 概率让窗口覆盖目标像素）",
+    "归一化": "[0,255] → [0,1]，不做 mean/std 标准化"
+  },
+
+  "模型": {
+    "class": "DAWUNet",
+    "file": "In_model_daw.py",
+    "width": "aligned (48,96,192,384,768)",
+    "params": 5190568,
+    "输出": "2 通道 logits（未经 softmax）；最终预测图 = 1/1 头，ms_final == \"1/1\"",
+    "结构开关_A10": {
+      "msblock": true,
+      "dsconv": true,
+      "ca": true,
+      "spa": true,
+      "xattn": true,
+      "up_mode": "haar",
+      "deep": true,
+      "ms_fuse_on": false
+    },
+    "注意力": {
+      "编码器_SSA": "1/2、1/4、1/8 窗口 8×8；1/16（32×32=1024 token）走整图",
+      "解码器_XATTN": "1/8、1/4、1/2；Q←解码侧，K/V←同尺度 memory",
+      "attn_dim": 64,
+      "attn_heads": 4,
+      "win": 8,
+      "attn_budget": 1024
+    },
+    "_注意": "已废弃/无效参数：wtconv、wt_level、wch*、dsra、csfa、learn_lambda、token_cap —— 仍被接收但不影响任何一层"
+  },
+
+  "训练": {
+    "epochs": 200,
+    "batch": 8,
+    "lr": 0.001,
+    "optimizer": "AdamW",
+    "weight_decay": 0.0001,
+    "scheduler": "CosineAnnealingLR (T_max=epochs)",
+    "grad_clip": 1.0,
+    "seed": 42,
+    "test_every": 50,
+    "loss": "DAWUNetLoss：逐图 Tversky(α=0.6,β=0.4,γ=0.75) + 类别归一化 focal(γ=2,w_neg=0.5)",
+    "ms_w": "0.25,0.5,0.75,0.0",
+    "ms_anneal": "none",
+    "w_gate": 0.1,
+    "_已弃用": "w_deep（由 --ms_w 取代，不参与计算）、w_prior（模型不再输出 prior，该项永不触发）",
+    "val_interval": "无 val；每 --test_every 轮在 test 上评估一次，仅用于观察收敛"
+  },
+
+  "测试": {
+    "script": "In_test_daw.py",
+    "支持输入": "splits_std 的 test 划分 / 单张图 / 一个目录",
+    "默认阈值": 0.5,
+    "阈值扫描": "0.05~0.95 步长 0.05，用于求 Fa@Pd0.9",
+    "产物": "metrics_test.json、sweep_test.csv、*_prob.png / *_pred.png / *_overlay.png",
+    "报数纪律": "论文用 last.pt（固定轮次取末轮）；best_test_iou.pt 是按测试集挑的，有选择偏差"
+  },
+
+  "评估口径": {
+    "IoU": "逐图 IoU 后取平均",
+    "nIoU": "逐目标 IoU（每个 GT 连通域取与所有预测连通域的最大 IoU）后取平均",
+    "Pd": "逐图按连通域统计，任一连通域与某个 GT 重叠即记该目标检出",
+    "Fa": "全局假阳性像素数 / 全局背景像素数，单位 ppm",
+    "主指标": "Fa@Pd0.9（Pd≥0.9 的阈值里 Fa 最小的那个）",
+    "_注意": "小目标场景 IoU 天然偏低，0.3 已属可用；正像素仅 0.03%，像素 AUC 恒 >0.99，不作为判据"
+  }
+}
